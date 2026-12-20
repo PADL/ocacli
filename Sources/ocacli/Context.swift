@@ -686,7 +686,8 @@ final class Context: @unchecked Sendable {
     let deviceManager = await connection.deviceManager
     if try await deviceManager.getRole() == role { return deviceManager }
 
-    guard let descriptor = try await getManagerDescriptors().first(where: { $0.name == role }) else { return nil }
+    guard let descriptor = try await getManagerDescriptors().first(where: { $0.name == role })
+    else { return nil }
     let object = try await connection.resolve(object: OcaObjectIdentification(
       oNo: descriptor.objectNumber,
       classIdentification: OcaClassIdentification(
@@ -892,10 +893,18 @@ final class Context: @unchecked Sendable {
 
   let lock = NSRecursiveLock()
 
+  /// The filters that the command being run pipes its output through, as in `show | match x`.
+  @TaskLocal static var outputPipeline: REPLOutputPipeline?
+
   func print(_ items: Any...) {
+    let text = items.map { String(describing: $0) }.joined(separator: " ")
+    if let pipeline = Self.outputPipeline {
+      pipeline.write(text)
+      return
+    }
     lock.lock()
     defer { lock.unlock() }
-    Swift.print(items, separator: " ", terminator: "\n")
+    Swift.print(text)
   }
 
   @Sendable

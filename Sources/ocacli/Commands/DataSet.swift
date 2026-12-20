@@ -74,7 +74,7 @@ struct FetchCurrentParameterData: REPLCommand, REPLCurrentBlockCompletable,
   func execute(with context: Context) async throws {
     let block = context.currentObject as! OcaBlock
     let paramData = try await block.fetchCurrentParameterData()
-    print("0x\(Data(paramData).hexString))")
+    context.print("0x\(Data(paramData).hexString)")
   }
 
   static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? { nil }

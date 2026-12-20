@@ -25,11 +25,15 @@ struct REPLToken {
   let start: String.Index
   /// whether the word was introduced with a double quote
   let isQuoted: Bool
+  /// whether the word is an unquoted `|`, which passes a command's output through a filter
+  var isPipe = false
 }
 
 /// Splits `buffer` into words, honouring double quotes and backslash escapes. Unterminated
 /// quotes and trailing backslashes are tolerated, as the buffer is typically a line that is
 /// still being edited.
+///
+/// An unquoted, unescaped `|` is a word of its own, whether or not spaces surround it.
 ///
 /// The second element of the result is true if the buffer ends on a word separator, i.e. if
 /// the next character typed would begin a new word.
@@ -45,6 +49,14 @@ func replTokenize(_ buffer: String) -> (tokens: [REPLToken], endsWithSeparator: 
     guard index < buffer.endIndex else { break }
 
     let start = index
+
+    if buffer[index] == "|" {
+      index = buffer.index(after: index)
+      tokens.append(REPLToken(value: "|", start: start, isQuoted: false, isPipe: true))
+      endsWithSeparator = true
+      continue
+    }
+
     var value = ""
     var isQuoted = false
     var inQuotes = false
@@ -66,7 +78,7 @@ func replTokenize(_ buffer: String) -> (tokens: [REPLToken], endsWithSeparator: 
         inQuotes.toggle()
         index = buffer.index(after: index)
       default:
-        if character.isWhitespace, !inQuotes { break scan }
+        if !inQuotes, character.isWhitespace || character == "|" { break scan }
         value.append(character)
         index = buffer.index(after: index)
       }
@@ -95,7 +107,7 @@ func replEscape(_ value: String, quoted: Bool = false) -> String {
     return "\"" + escaped + closing
   } else {
     return value.map { character in
-      character.isWhitespace || character == "\"" || character == "\\"
+      character.isWhitespace || character == "\"" || character == "\\" || character == "|"
         ? "\\\(character)"
         : String(character)
     }.joined()

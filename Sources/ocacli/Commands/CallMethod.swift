@@ -49,9 +49,9 @@ struct CallMethod: REPLCommand, REPLOptionalArguments {
         withJSONObject: object,
         options: [.prettyPrinted, .sortedKeys]
       )
-      print(String(decoding: data, as: UTF8.self))
+      context.print(String(decoding: data, as: UTF8.self))
     } else {
-      print("0x\(response.parameters.parameterData.hexString)")
+      context.print("0x\(response.parameters.parameterData.hexString)")
     }
   }
 
