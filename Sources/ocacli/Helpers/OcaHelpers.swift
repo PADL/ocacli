@@ -167,16 +167,16 @@ extension OcaRoot {
     return object
   }
 
-  private func getRawDumpJsonObject(context: Context) async -> [String: any Sendable] {
+  private func getRawDumpJsonObject(context: Context, recursive: Bool) async -> [String: any Sendable] {
     // a matrix's members are assembled from GetMembers rather than returned by a property
     // getter, so a matrix is dumped through the class model whatever the protocol
     if self is OcaMatrix {
-      return await getDumpJsonObject(context: context)
+      return await getDumpJsonObject(context: context, recursive: recursive)
     }
 
     var jsonObject = await getRawDumpPropertyJsonObject()
 
-    guard let block = self as? OcaBlock else {
+    guard recursive, let block = self as? OcaBlock else {
       return jsonObject
     }
 
@@ -184,21 +184,21 @@ extension OcaRoot {
     // list, which stays as it was sent if they cannot be resolved
     if let members = try? await block.resolveActionObjects() {
       jsonObject[dumpActionObjectsKey] = await boundedConcurrentMap(members) { member in
-        await member.getRawDumpJsonObject(context: context)
+        await member.getRawDumpJsonObject(context: context, recursive: true)
       }
     }
 
     return jsonObject
   }
 
-  private func getDumpJsonObject(context: Context) async -> [String: any Sendable] {
-    if let matrix = self as? OcaMatrix {
+  private func getDumpJsonObject(context: Context, recursive: Bool) async -> [String: any Sendable] {
+    if recursive, let matrix = self as? OcaMatrix {
       return await matrix.getJsonValue(flags: context.contextFlags.cachedPropertyResolutionFlags)
     }
 
     var jsonObject = await getDumpPropertyJsonObject(context: context)
 
-    guard let block = self as? OcaBlock else {
+    guard recursive, let block = self as? OcaBlock else {
       return jsonObject
     }
 
@@ -206,23 +206,25 @@ extension OcaRoot {
 
     if let members = try? await block.resolveActionObjects() {
       jsonObject[dumpActionObjectsKey] = await boundedConcurrentMap(members) { member in
-        await member.getDumpJsonObject(context: context)
+        await member.getDumpJsonObject(context: context, recursive: true)
       }
     }
 
     return jsonObject
   }
 
+  /// The object as JSON: its properties and, if `recursive`, the objects in it, in turn.
   func getJsonRepresentation(
     context: Context,
-    options: JSONSerialization.WritingOptions
+    options: JSONSerialization.WritingOptions,
+    recursive: Bool = true
   ) async throws -> Data {
     // on OCP.2 the device speaks JSON itself, so dump what it sent rather than what the
     // class model could decode and re-encode
     let jsonObject = if context.connection.controlProtocol == .ocp2 {
-      await getRawDumpJsonObject(context: context)
+      await getRawDumpJsonObject(context: context, recursive: recursive)
     } else {
-      await getDumpJsonObject(context: context)
+      await getDumpJsonObject(context: context, recursive: recursive)
     }
     #if canImport(Darwin)
     // an invalid value aborts inside Darwin's NSJSONSerialization rather than

@@ -94,6 +94,23 @@ final class REPLPipeTests: XCTestCase {
     XCTAssertEqual(syntaxError("show | last x")?.tokenIndex, 3)
   }
 
+  private func pipeline(_ line: String) throws -> REPLOutputPipeline {
+    let tokens = replTokenize(line).tokens
+    let pipeIndex = try XCTUnwrap(tokens.firstIndex(where: \.isPipe))
+    return try REPLOutputPipeline(tokens: Array(tokens[pipeIndex...]), tokenOffset: pipeIndex) { _ in }
+  }
+
+  func testDisplayJSONAsksTheCommandAndLeavesTheLinesAlone() throws {
+    XCTAssertFalse(try pipeline("show | count").displaysJSON)
+    XCTAssertEqual(try pipeline("show | display json").displayJSONTokenIndex, 2)
+    XCTAssertEqual(try pipeline("show | m role | d j").displayJSONTokenIndex, 5)
+    // display renders rather than filters, so the lines pass through untouched
+    XCTAssertEqual(try filter("show | display json | match role"), ["role: Gain"])
+    XCTAssertEqual(syntaxError("show | display xml")?.tokenIndex, 3)
+    XCTAssertEqual(syntaxError("show | display")?.tokenIndex, 3)
+    XCTAssertEqual(syntaxError("show | display json json")?.tokenIndex, 4)
+  }
+
   func testSaveMustBeLastAndWritesTheFile() throws {
     XCTAssertEqual(syntaxError("show | save /dev/null | count")?.tokenIndex, 2)
 

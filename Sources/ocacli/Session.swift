@@ -135,6 +135,12 @@ final class Session {
       tokens: Array(tokens[pipeIndex...]),
       tokenOffset: pipeIndex
     )
+    if let tokenIndex = pipeline.displayJSONTokenIndex, !(command is REPLJSONDisplayable) {
+      throw REPLSyntaxError(
+        message: "'\(type(of: command).name[0])' cannot display JSON.",
+        tokenIndex: tokenIndex
+      )
+    }
     // what a command printed before it failed is still passed on
     defer { pipeline.finish() }
     try await Context.$outputPipeline.withValue(pipeline) {

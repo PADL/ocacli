@@ -55,10 +55,14 @@ func replResolveAbbreviation(
   return candidates.first
 }
 
+/// A command that can render its output as JSON, for `| display json`.
+protocol REPLJSONDisplayable {}
+
 /// The filters that a command's output can be passed through, as in `show | match gain`.
 enum REPLOutputFilterName: String, CaseIterable {
   case append
   case count
+  case display
   case except
   case find
   case last
@@ -71,6 +75,7 @@ enum REPLOutputFilterName: String, CaseIterable {
     switch self {
     case .append: "Append output text to file"
     case .count: "Count occurrences"
+    case .display: "Show additional kinds of information"
     case .except: "Show only text that does not match a pattern"
     case .find: "Search for first occurrence of pattern"
     case .last: "Display end of output only"
@@ -104,6 +109,11 @@ final class REPLOutputPipeline: @unchecked Sendable {
   private var linesWritten = 0
   private let output: @Sendable (String) -> ()
 
+  /// Whether the command should render its output as JSON, and where `display json` was typed,
+  /// so that a command that cannot can be pointed at.
+  let displayJSONTokenIndex: Int?
+  var displaysJSON: Bool { displayJSONTokenIndex != nil }
+
   /// Parses the filters from the words of a line. `tokens` are the words that follow the
   /// command, beginning with the first pipe; `tokenOffset` is the index of that pipe among the
   /// words of the line, so that a mistake can be pointed at.
@@ -123,6 +133,7 @@ final class REPLOutputPipeline: @unchecked Sendable {
 
     var stages = [Stage]()
     var file: (handle: FileHandle, path: String)?
+    var displayJSONTokenIndex: Int?
 
     for (segmentIndex, segment) in segments.enumerated() {
       guard let (nameToken, nameIndex) = segment.first else {
@@ -187,6 +198,18 @@ final class REPLOutputPipeline: @unchecked Sendable {
           throw expecting("<number>")
         }
         stages.append(.trim(columns))
+      case .display:
+        // the command renders differently, rather than its output being filtered; the other
+        // filters still work on the lines it prints, as in JunOS
+        guard let argument = arguments.first,
+              (try? replResolveAbbreviation(
+                argument.token.value,
+                among: ["json"],
+                tokenIndex: argument.index
+              )) == "json"
+        else { throw expecting("json") }
+        guard arguments.count == 1 else { throw tooMany() }
+        displayJSONTokenIndex = nameIndex
       case .noMore:
         // there is no pager, so there is nothing to stop: accepted for familiarity
         guard arguments.isEmpty else { throw expecting("<filter>") }
@@ -204,6 +227,7 @@ final class REPLOutputPipeline: @unchecked Sendable {
     }
 
     self.stages = stages
+    self.displayJSONTokenIndex = displayJSONTokenIndex
     self.file = file?.handle
     filePath = file?.path
     self.output = output

@@ -107,6 +107,7 @@ A command's output can be passed through filters, which may also be abbreviated:
 | `except <pattern>` | Show only lines that do not match |
 | `find <pattern>` | Show output from the first line that matches |
 | `count` | Count the lines |
+| `display json` | Have the command render its output as JSON |
 | `last [<n>]` | Show the last *n* lines, 10 by default |
 | `trim <n>` | Drop *n* columns from the start of each line |
 | `save <file>`, `append <file>` | Write the output to a file; must come last |
@@ -123,6 +124,22 @@ Count: 9 lines
 
 A `|` within a pattern must be quoted or escaped. Output that a command such as `watch`
 prints as it arrives is filtered as it arrives.
+
+`display json` changes how the command renders its output, rather than filtering it, and is
+offered by `show`, `device-info`, `get` and `list` (`dump` is JSON already). As in JunOS, the
+other filters still work on lines, so `show | display json | match role` is a quick look
+rather than JSON that another program could read; `| save` the whole output for that. Over
+OCP.2 `show | display json` gives the object's properties as the device sent them, as `dump`
+does.
+
+```bash
+/> ls | display json
+[
+  "Block",
+  "ControlNetwork",
+  ...
+]
+```
 
 `history` lists earlier commands, which `!n`, `!-n`, `!!` and `!prefix` run again.
 `help <command>` describes a command, and `help apropos <string>` lists the commands whose
