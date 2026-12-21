@@ -686,7 +686,8 @@ final class Context: @unchecked Sendable {
     let deviceManager = await connection.deviceManager
     if try await deviceManager.getRole() == role { return deviceManager }
 
-    guard let descriptor = try await getManagerDescriptors().first(where: { $0.name == role }) else { return nil }
+    guard let descriptor = try await getManagerDescriptors().first(where: { $0.name == role })
+    else { return nil }
     let object = try await connection.resolve(object: OcaObjectIdentification(
       oNo: descriptor.objectNumber,
       classIdentification: OcaClassIdentification(
@@ -892,10 +893,29 @@ final class Context: @unchecked Sendable {
 
   let lock = NSRecursiveLock()
 
+  /// The filters that the command being run pipes its output through, as in `show | match x`.
+  @TaskLocal static var outputPipeline: REPLOutputPipeline?
+
+  /// Whether the command being run was asked to render its output as JSON (`| display json`).
+  static var displaysJSON: Bool { outputPipeline?.displaysJSON ?? false }
+
+  /// Prints a JSON value, pretty-printed with its keys sorted so that output can be compared.
+  func printJSON(_ value: Any) throws {
+    // Darwin's JSONSerialization aborts, rather than throwing, on a value it cannot represent
+    guard JSONSerialization.isValidJSONObject(value) else { throw Ocp1Error.status(.processingFailed) }
+    let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+  }
+
   func print(_ items: Any...) {
+    let text = items.map { String(describing: $0) }.joined(separator: " ")
+    if let pipeline = Self.outputPipeline {
+      pipeline.write(text)
+      return
+    }
     lock.lock()
     defer { lock.unlock() }
-    Swift.print(items, separator: " ", terminator: "\n")
+    Swift.print(text)
   }
 
   @Sendable

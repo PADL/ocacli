@@ -83,7 +83,7 @@ struct PopPath: REPLCommand, REPLCurrentBlockCompletable {
 }
 
 struct List: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable,
-  REPLClassSpecificCommand
+  REPLClassSpecificCommand, REPLJSONDisplayable
 {
   static let name = ["list", "ls"]
   static let summary = "Lists action objects in block"
@@ -110,6 +110,11 @@ struct List: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable,
         }
       }
       return await taskGroup.collect()
+    }
+
+    if Context.displaysJSON {
+      try context.printJSON(roles.sorted())
+      return
     }
 
     for role in roles.sorted() {

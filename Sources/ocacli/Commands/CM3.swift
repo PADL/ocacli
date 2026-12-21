@@ -129,7 +129,7 @@ struct GetNominalMediaClockRate: REPLCommand, REPLOptionalArguments, REPLCurrent
     let mediaClock3 = context.currentObject as! OcaMediaClock3
 
     let nominalRate = try await mediaClock3.getCurrentRate().rate
-    print("\(nominalRate)")
+    context.print("\(nominalRate)")
   }
 
   static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? { nil }

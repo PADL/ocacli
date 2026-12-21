@@ -57,7 +57,7 @@ struct ConnectionInfo: REPLCommand {
   static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? { nil }
 }
 
-struct DeviceInfo: REPLCommand {
+struct DeviceInfo: REPLCommand, REPLJSONDisplayable {
   static let name = ["device-info"]
   static let summary = "Show device information"
 

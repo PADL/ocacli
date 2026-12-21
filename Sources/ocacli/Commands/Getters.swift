@@ -17,7 +17,7 @@
 import Foundation
 import SwiftOCA
 
-struct Show: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable {
+struct Show: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable, REPLJSONDisplayable {
   static let name = ["show", "cat"]
   static let summary = "Show object properties"
 
@@ -45,6 +45,16 @@ struct Show: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable {
     context: Context,
     object: OcaRoot
   ) async throws {
+    if Context.displaysJSON {
+      let json = try await object.getJsonRepresentation(
+        context: context,
+        options: [.prettyPrinted, .sortedKeys],
+        recursive: false
+      )
+      context.print(String(decoding: json, as: UTF8.self))
+      return
+    }
+
     let results = try await withThrowingTaskGroup(
       of: (String, String?).self,
       returning: [(String, String?)].self
@@ -72,7 +82,7 @@ struct Show: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable {
   }
 }
 
-struct Get: REPLCommand {
+struct Get: REPLCommand, REPLJSONDisplayable {
   static let name = ["get"]
   static let summary = "Retrieve a property"
 
@@ -84,6 +94,17 @@ struct Get: REPLCommand {
   func execute(with context: Context) async throws {
     guard let keyPath = context.currentObject.propertyKeyPath(for: propertyName) else {
       throw Ocp1Error.status(.parameterError)
+    }
+
+    if Context.displaysJSON {
+      let object = context.currentObject
+      let property = object[keyPath: keyPath] as! any OcaPropertyRepresentable
+      try await context.printJSON(property.getJsonValue(
+        object,
+        keyPath: keyPath,
+        flags: context.contextFlags.cachedPropertyResolutionFlags
+      ))
+      return
     }
 
     let value = try await context.currentObject.getValueReplString(
@@ -98,7 +119,8 @@ struct Get: REPLCommand {
   }
 }
 
-struct Dump: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable {
+/// Already JSON, so `| display json` changes nothing.
+struct Dump: REPLCommand, REPLOptionalArguments, REPLCurrentBlockCompletable, REPLJSONDisplayable {
   static let name = ["dump"]
   static let summary = "Recursively display JSON-formatted object"
 

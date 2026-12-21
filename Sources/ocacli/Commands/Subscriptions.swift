@@ -92,10 +92,14 @@ struct Watch: REPLCommand {
       for try await result in subject.async {
         switch result {
         case let .success(value):
-          let string = await "\r" +
-            replString(for: value, context: context, object: context.currentObject)
-          fputs(string, stdout)
-          fflush(stdout)
+          let string = await replString(for: value, context: context, object: context.currentObject)
+          if Context.outputPipeline != nil {
+            // filtered output is a line per value, rather than one line rewritten in place
+            context.print(string)
+          } else {
+            fputs("\r" + string, stdout)
+            fflush(stdout)
+          }
         case let .failure(error):
           throw error
         }
@@ -103,8 +107,10 @@ struct Watch: REPLCommand {
     }
 
     // the values above are printed without a newline, so start the next prompt on a fresh line
-    fputs("\r\n", stdout)
-    fflush(stdout)
+    if Context.outputPipeline == nil {
+      fputs("\r\n", stdout)
+      fflush(stdout)
+    }
   }
 
   static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? {

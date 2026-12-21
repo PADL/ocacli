@@ -49,7 +49,7 @@ protocol REPLCommand {
 extension REPLCommand {
   static var isUsableWhenDisconnected: Bool {
     self == Help.self || self == Statistics.self || self == Connect.self || self == Disconnect
-      .self || self == Exit.self
+      .self || self == Exit.self || self == History.self
   }
 
   var isUsableWhenDisconnected: Bool {
@@ -81,22 +81,75 @@ struct Exit: REPLCommand {
   }
 }
 
-struct Help: REPLCommand {
+struct Help: REPLCommand, REPLOptionalArguments {
   static let name = ["help", "?"]
-  static let summary = "Display this help command"
+  static let summary = "Display help: help [<command> | apropos <string>]"
+
+  @REPLCommandArgument
+  var topic: [String]!
+
+  var minimumRequiredArguments: Int { 0 }
 
   init() {}
 
   func execute(with context: Context) async throws {
     let registry: REPLCommandRegistry = .shared
-    for command in registry.replCanonicalCommands.map({ registry.replCommands[$0]! })
-      .filter({ $0.canExecute(with: context) })
-      .sorted(by: { $1.name[0] > $0.name[0] })
-    {
+    let topic = topic ?? []
+
+    if topic.first == "apropos" {
+      guard topic.count > 1 else { throw REPLSyntaxError(
+        message: "syntax error, expecting <string>.",
+        tokenIndex: 2
+      ) }
+      let string = topic.dropFirst().joined(separator: " ")
+      Self.printSummaries(of: registry.executableCommands(with: context).filter {
+        $0.name.contains { $0.localizedCaseInsensitiveContains(string) } ||
+          $0.summary.localizedCaseInsensitiveContains(string)
+      }, context: context)
+    } else if let name = topic.first {
+      guard topic.count == 1 else { throw REPLSyntaxError(message: "syntax error.", tokenIndex: 2) }
+      let type = try registry.commandType(named: name, context: context, tokenIndex: 1)
+      context.print("\(type.name[0]): \(type.summary)")
+      if type.name.count > 1 {
+        context.print("aliases: \(type.name.dropFirst().joined(separator: ", "))")
+      }
+      if !type.canExecute(with: context) {
+        context.print("not available for the current object")
+      }
+    } else {
+      Self.printSummaries(of: registry.executableCommands(with: context), context: context)
+    }
+  }
+
+  private static func printSummaries(of commands: [REPLCommand.Type], context: Context) {
+    for command in commands.sorted(by: { $1.name[0] > $0.name[0] }) {
       context
         .print(
           "  \(command.name[0].padding(toLength: 32, withPad: " ", startingAt: 0)) \(command.summary)"
         )
+    }
+  }
+
+  static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? {
+    let (tokens, endsWithSeparator) = replTokenize(currentBuffer)
+    guard tokens.count == 1 || (tokens.count == 2 && !endsWithSeparator) else { return nil }
+    return ["apropos"] + REPLCommandRegistry.shared.executableCommands(with: context).map { $0.name[0] }
+  }
+}
+
+struct History: REPLCommand {
+  static let name = ["history"]
+  static let summary = "Show command history, recalled with !n, !-n, !! or !prefix"
+
+  init() {}
+
+  func execute(with context: Context) async throws {
+    guard let lineReader = context.lineReader else { return }
+    let entries = await lineReader.historyEntries
+    let width = String(entries.count).count
+    for (index, entry) in entries.enumerated() {
+      let number = String(index + 1)
+      context.print(String(repeating: " ", count: width - number.count) + "\(number)  \(entry)")
     }
   }
 
@@ -207,6 +260,7 @@ final class REPLCommandRegistry: @unchecked Sendable {
     register(GetLastUpdate.self)
     register(WatchCounters.self)
     register(GetSessions.self)
+    register(History.self)
     register(ConfigureConnection.self)
     register(ResetSession.self)
     register(SetStreamingEnabled.self)
@@ -255,6 +309,30 @@ final class REPLCommandRegistry: @unchecked Sendable {
     }
   }
 
+  /// The commands that can be run on the current object, each once however many names it has.
+  func executableCommands(with context: Context) -> [REPLCommand.Type] {
+    replCanonicalCommands.map { replCommands[$0]! }.filter { $0.canExecute(with: context) }
+  }
+
+  /// The command `name` names, or the one command that can be run on the current object whose
+  /// name it is a prefix of: `dev` for `device-info`.
+  func commandType(named name: String, context: Context, tokenIndex: Int = 0) throws -> REPLCommand.Type {
+    if let type = replCommands[name] { return type }
+    let names = replCommands.filter { $0.value.canExecute(with: context) }.map(\.key)
+    // aliases of one command do not make its prefix ambiguous
+    let candidates = Swift.Set(names.filter { $0.hasPrefix(name) }.map { replCommands[$0]!.name[0] })
+    if candidates.count == 1 { return replCommands[candidates.first!]! }
+    guard let resolved = try replResolveAbbreviation(
+      name,
+      among: names,
+      tokenIndex: tokenIndex,
+      summary: { self.replCommands[$0]?.summary }
+    ) else {
+      throw REPLSyntaxError(message: "syntax error, expecting <command>.", tokenIndex: tokenIndex)
+    }
+    return replCommands[resolved]!
+  }
+
   func tokenizeCommand(_ command: String) -> [String] {
     replTokenize(command).tokens.map(\.value)
   }
@@ -271,9 +349,7 @@ final class REPLCommandRegistry: @unchecked Sendable {
     guard !arguments.isEmpty else {
       throw Ocp1Error.status(.parameterError)
     }
-    guard let type = replCommands[arguments[0]] else {
-      throw Ocp1Error.status(.parameterError)
-    }
+    let type = try commandType(named: arguments[0], context: context)
 
     guard type.canExecute(with: context) else {
       throw Ocp1Error.objectClassMismatch
@@ -358,10 +434,17 @@ final class REPLCommandRegistry: @unchecked Sendable {
 
     let candidates: [String]
 
-    if tokens.isEmpty || (tokens.count == 1 && !endsWithSeparator) {
-      candidates = replCommands.keys.filter { $0.hasPrefix(partial) }
+    if let pipeIndex = tokens.lastIndex(where: \.isPipe) {
+      // after a pipe comes a filter, whose arguments are not completed
+      let filterWords = tokens.count - pipeIndex - 1
+      guard filterWords == 0 || (filterWords == 1 && !endsWithSeparator) else { return [] }
+      candidates = REPLOutputFilterName.names.filter { $0.hasPrefix(partial) }
+    } else if tokens.isEmpty || (tokens.count == 1 && !endsWithSeparator) {
+      candidates = replCommands
+        .filter { $0.key.hasPrefix(partial) && $0.value.canExecute(with: context) }
+        .map(\.key)
     } else {
-      guard let type = replCommands[tokens[0].value],
+      guard let type = try? commandType(named: tokens[0].value, context: context),
             let completions = await type.getCompletions(with: context, currentBuffer: buffer)
       else {
         return []

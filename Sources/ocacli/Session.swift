@@ -16,7 +16,7 @@
 
 import AsyncLineReader
 import Foundation
-import SwiftOCA
+@_spi(SwiftOCAPrivate) import SwiftOCA
 
 /// Runs commands against a connected device, either read from the keyboard or taken from the
 /// command line.
@@ -50,11 +50,17 @@ final class Session {
   /// being parked on its behalf.
   func runInteractively() async {
     await prepareLineReader()
+    let deviceName = await fetchDeviceName()
 
     while true {
-      let line: String
+      let prompt = if let deviceName {
+        "\(deviceName):\(context.currentPathString)> "
+      } else {
+        "\(context.currentPathString)> "
+      }
+      var line: String
       do {
-        line = try await lineReader.readLine(prompt: "\(context.currentPathString)> ")
+        line = try await lineReader.readLine(prompt: prompt)
       } catch LineReaderError.interrupted, LineReaderError.endOfFile {
         return
       } catch is CancellationError {
@@ -64,14 +70,17 @@ final class Session {
         continue
       }
 
-      let tokens = commands.tokenizeCommand(line)
-      guard !tokens.isEmpty else { continue }
-
+      let typed = line
       do {
-        try await executeCommand(tokens: tokens)
+        guard let expanded = try await expandHistory(line) else { continue }
+        line = expanded
       } catch {
         context.print(error)
+        continue
       }
+
+      // a recalled line is echoed from the first column, not typed after the prompt
+      await execute(line: line, caretColumn: line == typed ? prompt.count : 0)
     }
   }
 
@@ -79,18 +88,118 @@ final class Session {
   /// whether they all succeeded, so that the exit status can say so.
   func run(_ commandsToExecute: [String]) async -> Bool {
     for commandToExecute in commandsToExecute {
-      let tokens = commands.tokenizeCommand(commandToExecute)
-      guard !tokens.isEmpty else { continue }
-
-      do {
-        try await executeCommand(tokens: tokens)
-      } catch {
-        context.print(error)
-        return false
-      }
+      guard await execute(line: commandToExecute, caretColumn: nil) else { return false }
     }
 
     return true
+  }
+
+  /// Executes a line, printing any error. A syntax error is shown with a caret under the word at
+  /// fault: beneath the line as typed after a prompt `caretColumn` wide, or else beneath a copy
+  /// of the line. Returns whether the line succeeded.
+  @discardableResult
+  private func execute(line: String, caretColumn: Int?) async -> Bool {
+    let tokens = replTokenize(line).tokens
+    guard !tokens.isEmpty else { return true }
+
+    do {
+      try await execute(tokens: tokens)
+      return true
+    } catch let error as REPLSyntaxError {
+      let offset = error.tokenIndex < tokens.count
+        ? line.distance(from: line.startIndex, to: tokens[error.tokenIndex].start)
+        : line.count
+      if caretColumn == nil { context.print(line) }
+      context.print(String(repeating: " ", count: (caretColumn ?? 0) + offset) + "^")
+      context.print(error)
+    } catch {
+      context.print(error)
+    }
+    return false
+  }
+
+  /// Executes a command, passing its output through any filters that follow it.
+  private func execute(tokens: [REPLToken]) async throws {
+    let pipeIndex = tokens.firstIndex(where: \.isPipe)
+    let commandTokens = tokens[..<(pipeIndex ?? tokens.endIndex)].map(\.value)
+
+    guard !commandTokens.isEmpty else {
+      throw REPLSyntaxError(message: "syntax error, expecting <command>.", tokenIndex: 0)
+    }
+    // the command is parsed before the filters, so that a mistake in it leaves no file behind
+    let command = try await command(from: commandTokens)
+    guard let pipeIndex else {
+      try await command.execute(with: context)
+      return
+    }
+
+    let pipeline = try REPLOutputPipeline(
+      tokens: Array(tokens[pipeIndex...]),
+      tokenOffset: pipeIndex
+    )
+    if let tokenIndex = pipeline.displayJSONTokenIndex, !(command is REPLJSONDisplayable) {
+      throw REPLSyntaxError(
+        message: "'\(type(of: command).name[0])' cannot display JSON.",
+        tokenIndex: tokenIndex
+      )
+    }
+    try pipeline.start()
+    // what a command printed before it failed is still passed on
+    defer { pipeline.finish() }
+    try await Context.$outputPipeline.withValue(pipeline) {
+      try await command.execute(with: context)
+    }
+  }
+
+  struct HistoryError: Error, CustomStringConvertible, LocalizedError {
+    let event: String
+    var description: String { "\(event): event not found" }
+    var errorDescription: String? { description }
+  }
+
+  /// Expands `!!`, `!n`, `!-n` and `!prefix` to an earlier line, which replaces the reference in
+  /// the history and is echoed so that it can be seen what is being run. Returns nil if there
+  /// is nothing to run.
+  private func expandHistory(_ line: String) async throws -> String? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard trimmed.hasPrefix("!"), trimmed.count > 1 else { return line }
+
+    var entries = await lineReader.historyEntries
+    // the line just read has been added already, unless it repeats the line before it
+    if entries.last == trimmed { entries.removeLast() }
+
+    let event = String(trimmed.dropFirst())
+    let expanded: String? = if event == "!" {
+      entries.last
+    } else if let number = Int(event) {
+      if number > 0, number <= entries.count {
+        entries[number - 1]
+      } else if number < 0, -number <= entries.count {
+        entries[entries.count + number]
+      } else {
+        nil
+      }
+    } else {
+      entries.last { $0.hasPrefix(event) }
+    }
+
+    guard let expanded else {
+      await lineReader.replaceHistory(with: entries)
+      throw HistoryError(event: trimmed)
+    }
+    await lineReader.replaceHistory(with: entries + [expanded])
+    context.print(expanded)
+    return expanded
+  }
+
+  /// The device's name, to show in the prompt, or nil if it has none or cannot be asked.
+  private func fetchDeviceName() async -> String? {
+    guard await context.connection.isConnected else { return nil }
+    let deviceManager = await context.connection.deviceManager
+    guard let name = try? await deviceManager.$deviceName._getValue(deviceManager, flags: []),
+          !name.isEmpty
+    else { return nil }
+    return name
   }
 
   func finish() async {
@@ -129,8 +238,8 @@ final class Session {
     }
   }
 
-  private func executeCommand(tokens: [String]) async throws {
-    guard tokens.count > 0 else { return }
+  /// Parses a command, checking that it can be run now.
+  private func command(from tokens: [String]) async throws -> REPLCommand {
     let command = try await commands.command(
       from: tokens,
       context: context
@@ -140,7 +249,7 @@ final class Session {
     {
       throw Ocp1Error.notConnected
     }
-    try await command.execute(with: context)
+    return command
   }
 
   private func monitorConnectionState() {
