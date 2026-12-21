@@ -70,6 +70,7 @@ final class Session {
         continue
       }
 
+      let typed = line
       do {
         guard let expanded = try await expandHistory(line) else { continue }
         line = expanded
@@ -78,7 +79,8 @@ final class Session {
         continue
       }
 
-      await execute(line: line, caretColumn: prompt.count)
+      // a recalled line is echoed from the first column, not typed after the prompt
+      await execute(line: line, caretColumn: line == typed ? prompt.count : 0)
     }
   }
 
@@ -141,6 +143,7 @@ final class Session {
         tokenIndex: tokenIndex
       )
     }
+    try pipeline.start()
     // what a command printed before it failed is still passed on
     defer { pipeline.finish() }
     try await Context.$outputPipeline.withValue(pipeline) {

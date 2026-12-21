@@ -104,8 +104,9 @@ final class REPLOutputPipeline: @unchecked Sendable {
 
   private let lock = NSLock()
   private var stages: [Stage]
-  private let file: FileHandle?
-  private let filePath: String?
+  /// the file that `save` or `append` names, opened by `start()`
+  private let target: (path: String, appending: Bool)?
+  private var file: FileHandle?
   private var linesWritten = 0
   private let output: @Sendable (String) -> ()
 
@@ -132,7 +133,7 @@ final class REPLOutputPipeline: @unchecked Sendable {
     }
 
     var stages = [Stage]()
-    var file: (handle: FileHandle, path: String)?
+    var target: (path: String, appending: Bool)?
     var displayJSONTokenIndex: Int?
 
     for (segmentIndex, segment) in segments.enumerated() {
@@ -222,14 +223,13 @@ final class REPLOutputPipeline: @unchecked Sendable {
           )
         }
         let path = (argumentString as NSString).expandingTildeInPath
-        file = try (Self.open(path: path, appending: name == .append), path)
+        target = (path, name == .append)
       }
     }
 
     self.stages = stages
     self.displayJSONTokenIndex = displayJSONTokenIndex
-    self.file = file?.handle
-    filePath = file?.path
+    self.target = target
     self.output = output
   }
 
@@ -243,6 +243,13 @@ final class REPLOutputPipeline: @unchecked Sendable {
     let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
     if appending { try handle.seekToEnd() }
     return handle
+  }
+
+  /// Opens the file that `save` or `append` names, if there is one. It is opened only once the
+  /// line is known to be good, so that a mistake leaves the file as it was.
+  func start() throws {
+    guard let target, file == nil else { return }
+    file = try Self.open(path: target.path, appending: target.appending)
   }
 
   /// Passes text, which may hold several lines, through the filters.
@@ -271,9 +278,10 @@ final class REPLOutputPipeline: @unchecked Sendable {
         break
       }
     }
-    if let file, let filePath {
+    if let file, let target {
       try? file.close()
-      Swift.print("Wrote \(linesWritten) line\(linesWritten == 1 ? "" : "s") of output to '\(filePath)'")
+      self.file = nil
+      Swift.print("Wrote \(linesWritten) line\(linesWritten == 1 ? "" : "s") of output to '\(target.path)'")
     }
   }
 

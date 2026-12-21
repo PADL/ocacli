@@ -42,6 +42,7 @@ final class REPLPipeTests: XCTestCase {
       tokenOffset: pipeIndex,
       output: { collected.lines.append($0) }
     )
+    try pipeline.start()
     pipeline.write(Self.output)
     pipeline.finish()
     return collected.lines
@@ -109,6 +110,17 @@ final class REPLPipeTests: XCTestCase {
     XCTAssertEqual(syntaxError("show | display xml")?.tokenIndex, 3)
     XCTAssertEqual(syntaxError("show | display")?.tokenIndex, 3)
     XCTAssertEqual(syntaxError("show | display json json")?.tokenIndex, 4)
+  }
+
+  func testASaveTargetIsLeftAloneUntilTheLineIsKnownToBeGood() throws {
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ocacli-\(UUID().uuidString).txt").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try "kept\n".write(toFile: path, atomically: true, encoding: .utf8)
+
+    // a command that cannot display JSON is refused between parsing and start()
+    _ = try pipeline("show | display json | save \(path)")
+    XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "kept\n")
   }
 
   func testSaveMustBeLastAndWritesTheFile() throws {
