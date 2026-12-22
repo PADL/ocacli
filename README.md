@@ -79,6 +79,25 @@ ports: []
 role: Gain
 ```
 
+Firmware updates
+----------------
+
+A device that supports passive updates can fetch an image rather than be sent it. ocacli serves
+the image over HTTP itself, on the address it is connected to the device from and a port chosen
+by the system, until the device has installed it:
+
+```bash
+/> cd <3>
+> start-update-process
+> serve-component-update 1 /path/to/image
+> end-update-process
+```
+
+`begin-passive-component-update` is for an image on some other server. To update from a
+container, `update-firmware-container file:///path/to/image.ocafw all passive` has the device
+fetch each component, and uploads any that it refuses to; a component number may be given in
+place of `all`. The connection must be over IPv4, and the device must be able to connect back.
+
 Command line
 ------------
 

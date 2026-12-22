@@ -283,6 +283,7 @@ final class REPLCommandRegistry: @unchecked Sendable {
     register(PopPath.self)
     register(ResetTimeSource.self)
     register(Resolve.self)
+    register(ServeComponentUpdate.self)
     register(SetFlag.self)
     register(Set.self)
     register(SetInputPortName.self)
