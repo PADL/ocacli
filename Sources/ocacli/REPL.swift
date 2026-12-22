@@ -246,6 +246,7 @@ final class REPLCommandRegistry: @unchecked Sendable {
     register(SetOutputPortClockMapEntry.self)
     register(GetSinkConnector.self)
     register(GetSourceConnector.self)
+    register(GetSystemInterfaces.self)
     register(GetEndpoints.self)
     register(GetEndpointCounters.self)
     register(AttachEndpointCounterNotifier.self)

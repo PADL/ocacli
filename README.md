@@ -126,10 +126,10 @@ A `|` within a pattern must be quoted or escaped. Output that a command such as 
 prints as it arrives is filtered as it arrives.
 
 `display json` changes how the command renders its output, rather than filtering it, and is
-offered by `show`, `device-info`, `get` and `list` (`dump` is JSON already). As in JunOS, the
-other filters still work on lines, so `show | display json | match role` is a quick look
-rather than JSON that another program could read; `| save` the whole output for that. Over
-OCP.2 `show | display json` gives the object's properties as the device sent them, as `dump`
+offered by `show`, `device-info`, `get`, `list` and `get-system-interfaces` (`dump` is JSON
+already). As in JunOS, the other filters still work on lines, so `show | display json | match
+role` is a quick look rather than JSON that another program could read; `| save` the whole
+output for that. Over OCP.2 `show | display json` gives the object's properties as the device sent them, as `dump`
 does.
 
 ```bash
@@ -144,6 +144,20 @@ does.
 `history` lists earlier commands, which `!n`, `!-n`, `!!` and `!prefix` run again.
 `help <command>` describes a command, and `help apropos <string>` lists the commands whose
 names or summaries contain a string.
+
+Network interfaces
+------------------
+
+A network's `SystemInterfaces` property is a list of binary descriptors.
+`get-system-interfaces` decodes them, one interface to a line, beginning with its index and
+address:
+
+```bash
+/Control Network> get-system-interfaces | match 192.0.2
+2	192.0.2.12/24	port=65000	link=up	speed=1Gbps	mac=02:00:5e:00:53:01	...
+```
+
+`| display json` gives every field. A descriptor in some other format is shown in hex.
 
 Calling methods
 ---------------
