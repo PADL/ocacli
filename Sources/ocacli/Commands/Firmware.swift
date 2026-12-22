@@ -290,6 +290,51 @@ struct BeginPassiveComponentUpdate: REPLCommand, REPLClassSpecificCommand, REPLO
   static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? { nil }
 }
 
+struct ServeComponentUpdate: REPLCommand, REPLClassSpecificCommand {
+  static let name = ["serve-component-update"]
+  static let summary = "Have the device fetch a component from us: <component> <file>"
+
+  static var supportedClasses: [OcaClassIdentification] {
+    [OcaFirmwareManager.classIdentification]
+  }
+
+  @REPLCommandArgument
+  var component: UInt!
+
+  @REPLCommandArgument
+  var file: String!
+
+  init() {}
+
+  /// The file named by a path or a `file:` URL, which is what the other commands take.
+  static func fileURL(_ file: String) throws -> URL {
+    let url = file.hasPrefix("file:") ? URL(string: file) : URL(fileURLWithPath: file)
+    guard let url, url.isFileURL else { throw Ocp1Error.status(.badFormat) }
+    // the device would only be told that it was not found
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+          !isDirectory.boolValue, FileManager.default.isReadableFile(atPath: url.path)
+    else { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: url.path]) }
+    return url
+  }
+
+  func execute(with context: Context) async throws {
+    guard let component = OcaComponent(exactly: component) else {
+      throw Ocp1Error.status(.parameterOutOfRange)
+    }
+
+    let url = try Self.fileURL(file)
+    try await context.updatePassively(
+      component: component,
+      of: context.currentObject as! OcaFirmwareManager,
+      from: .file(url),
+      fileName: url.lastPathComponent
+    )
+  }
+
+  static func getCompletions(with context: Context, currentBuffer: String) async -> [String]? { nil }
+}
+
 struct EndUpdateProcess: REPLCommand, REPLClassSpecificCommand {
   static let name = ["end-update-process"]
   static let summary = "End firmware update process"
@@ -310,7 +355,8 @@ struct EndUpdateProcess: REPLCommand, REPLClassSpecificCommand {
 
 struct FirmwareImageContainerUpdate: REPLCommand, REPLClassSpecificCommand, REPLOptionalArguments {
   static let name = ["update-firmware-container"]
-  static let summary = "Update firmware from container file"
+  static let summary =
+    "Update firmware from container file: <url> [<component>|all] [sync|async|passive]"
 
   static var supportedClasses: [OcaClassIdentification] {
     [OcaFirmwareManager.classIdentification]
@@ -322,15 +368,33 @@ struct FirmwareImageContainerUpdate: REPLCommand, REPLClassSpecificCommand, REPL
   var url: URL!
 
   @REPLCommandArgument
-  var component: UInt?
+  var component: String?
 
   @REPLCommandArgument
-  var async: String?
+  var method: String?
 
   init() {}
 
+  /// The component to update, or nil for all of them.
+  static func parseComponent(_ component: String?) throws -> OcaComponent? {
+    guard let component, component != "all" else { return nil }
+    guard let component = OcaComponent(component) else {
+      throw Ocp1Error.status(.parameterOutOfRange)
+    }
+    return component
+  }
+
+  /// Whether the device declined to fetch a component at all, as it may for those it can only be
+  /// sent, rather than having failed to.
+  private static func isPassiveUpdateRefusal(_ error: Error) -> Bool {
+    guard case let Ocp1Error.status(status) = error else { return false }
+    return status == .notImplemented || status == .invalidRequest
+  }
+
   func execute(with context: Context) async throws {
-    let async = try _parseAsyncCommandLineOption(async)
+    let component = try Self.parseComponent(component)
+    let passive = method == "passive"
+    let async = passive ? nil : try _parseAsyncCommandLineOption(method)
     let firmwareManager = context.currentObject as! OcaFirmwareManager
     let reader = try await OcaFirmwareImageContainerURLReader.decode(url: url)
 
@@ -346,8 +410,23 @@ struct FirmwareImageContainerUpdate: REPLCommand, REPLClassSpecificCommand, REPL
 
     try await reader.withComponents { componentDescriptor, image, verifyData in
       guard !componentDescriptor.flags.contains(.local) else { return }
-      if let component, let component = OcaComponent(exactly: component),
-         componentDescriptor.component != component { return }
+      if let component, componentDescriptor.component != component { return }
+
+      if passive {
+        do {
+          try await context.updatePassively(
+            component: componentDescriptor.component,
+            of: firmwareManager,
+            from: .data(Data(image)),
+            fileName: url.lastPathComponent
+          )
+          return
+        } catch where Self.isPassiveUpdateRefusal(error) {
+          context.print(
+            "component \(componentDescriptor.component) cannot be updated passively, uploading it"
+          )
+        }
+      }
 
       let async = async ?? componentDescriptor.flags.contains(.supportsUnsequenced)
       try await firmwareManager.beginActiveImageUpdate(component: componentDescriptor.component)
